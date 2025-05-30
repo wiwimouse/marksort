@@ -4,6 +4,12 @@ import { ExtensionOptions, ComparisonStrategy, SortingOrder, getUserOpts } from 
 
 type BookmarkTreeNode = chrome.bookmarks.BookmarkTreeNode;
 
+const isPslErrorResult = (
+  pslRtn: ReturnType<typeof psl.parse>,
+): pslRtn is psl.ErrorResult<keyof psl.errorCodes> => {
+  return 'error' in pslRtn;
+};
+
 const rootNodeId = '0';
 const comparisonAlgo: Record<
   ComparisonStrategy,
@@ -19,7 +25,7 @@ function getUrlFactor(bn: BookmarkTreeNode) {
     const { protocol, hostname, port, pathname, search, hash } = new URL(bn.url || '');
     const parsedDomain = psl.parse(hostname);
 
-    if (parsedDomain.error) return null;
+    if (isPslErrorResult(parsedDomain)) return null;
 
     const { domain, subdomain } = parsedDomain;
     const protocolUnified = protocol === 'http:' ? 'https:' : protocol;
@@ -110,28 +116,24 @@ function sortBookmarkTreeNodes(
       : marksSorted.concat(foldersSorted);
 
   tasks = tasks.concat(
-    nodesSorted.map(
-      (node, index) =>
-        new Promise((resolve) => {
-          chrome.bookmarks.move(node.id, { index }, resolve);
-        }),
-    ),
+    nodesSorted.map((node, index) => chrome.bookmarks.move(node.id, { index })),
   );
 
   return tasks;
 }
 
-let finishingIndicatorTimeout: NodeJS.Timeout;
+let finishingIndicatorTimeout: ReturnType<typeof setTimeout> | undefined;
 let extensionState: 'sorting' | 'idle' = 'idle';
 
-function sortBookmark() {
+async function sortBookmark() {
   if (extensionState === 'sorting') return;
 
   extensionState = 'sorting';
   clearTimeout(finishingIndicatorTimeout);
-  chrome.browserAction.setBadgeText({ text: '...' });
+  chrome.action.setBadgeText({ text: '...' });
 
-  chrome.bookmarks.getTree(async (tree) => {
+  try {
+    const tree = await chrome.bookmarks.getTree();
     const root = tree[0];
     const extensionOpts = await getUserOpts();
     const tasks = sortBookmarkTreeNodes(root.children!, {
@@ -140,14 +142,16 @@ function sortBookmark() {
       folderIgnoreSet: new Set(extensionOpts.folderIgnore),
     });
 
-    Promise.all(tasks).then(() => {
-      extensionState = 'idle';
-      chrome.browserAction.setBadgeText({ text: 'Done' });
-      finishingIndicatorTimeout = setTimeout(() => {
-        chrome.browserAction.setBadgeText({ text: '' });
-      }, 1000);
-    });
-  });
+    await Promise.allSettled(tasks);
+    chrome.action.setBadgeText({ text: 'Done' });
+    finishingIndicatorTimeout = setTimeout(() => {
+      chrome.action.setBadgeText({ text: '' });
+    }, 1000);
+  } catch {
+    chrome.action.setBadgeText({ text: '' });
+  } finally {
+    extensionState = 'idle';
+  }
 }
 
 async function autoSortBookmark() {
@@ -161,7 +165,7 @@ chrome.bookmarks.onChanged.addListener(autoSortBookmark);
 chrome.bookmarks.onMoved.addListener(autoSortBookmark);
 chrome.bookmarks.onChildrenReordered.addListener(autoSortBookmark);
 chrome.bookmarks.onImportEnded.addListener(autoSortBookmark);
-chrome.browserAction.onClicked.addListener(sortBookmark);
+chrome.action.onClicked.addListener(sortBookmark);
 chrome.runtime.onMessage.addListener((message: MessageItem) => {
   if (message.type === 'saved') sortBookmark();
 });
