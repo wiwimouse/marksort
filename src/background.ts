@@ -6,8 +6,8 @@ type BookmarkTreeNode = chrome.bookmarks.BookmarkTreeNode;
 
 const isPslErrorResult = (
   pslRtn: ReturnType<typeof psl.parse>,
-): pslRtn is psl.ErrorResult<keyof psl.errorCodes> => {
-  return 'error' in pslRtn;
+): pslRtn is Extract<ReturnType<typeof psl.parse>, { error: object }> => {
+  return 'error' in pslRtn && pslRtn.error !== undefined;
 };
 
 const rootNodeId = '0';

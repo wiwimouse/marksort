@@ -17,7 +17,8 @@
     }
   },
   "background": {
-    "service_worker": "js/background.js"
+    "service_worker": "js/background.js",
+    "type": "module"
   },
   "permissions": ["storage", "bookmarks"]
 }
